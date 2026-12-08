@@ -171,6 +171,16 @@ healthcheck:
 - Graceful shutdown on `SIGTERM` (what `docker stop` sends). Drains active channels, closes database connections.
 - The PID file and Unix socket (used in daemon mode) are not created.
 
+## Persistent Tooling
+
+The image ships no build-time tool layer. On first boot the entrypoint provisions a tool chain onto the persistent volume:
+
+1. **x-cmd** (shell toolbox) → `$HOME/.x-cmd.root` (`/data/home/.x-cmd.root`), exported on PATH by the entrypoint.
+2. **mise** (tool version manager) → installed through x-cmd (`x install --best mise`, falling back to mise.run).
+3. **nub** (`nubx` runner for stdio MCP servers) → installed through mise (`mise use -g nub@latest`), then symlinked into `/data/tools/bin`, which is on PATH for the main process and sandboxed workers.
+
+`HOME` is set to `/data/home`, so tool configs and caches (mise's global config, nub's node cache) persist with the volume. Installs are skipped when the binaries already exist; a failed install (e.g. no network at boot) logs a warning and is retried on the next boot. First boot therefore needs network access and takes longer than subsequent boots.
+
 ## Updates
 
 Spacebot checks for new releases on startup and every hour. When a new version is available, a banner appears in the web UI.
