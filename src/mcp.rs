@@ -1239,7 +1239,7 @@ mod tests {
         assert_eq!(first.file_name().expect("file name"), "bin");
         assert_eq!(parent.file_name().expect("parent name"), "tools");
         assert!(
-            parts.any(|part| part == std::path::PathBuf::from("/usr/bin")),
+            parts.any(|part| part.as_path() == std::path::Path::new("/usr/bin")),
             "original PATH entries must be preserved after the prepend"
         );
     }
