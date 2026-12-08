@@ -99,4 +99,52 @@ EOF
     echo "Generated config.toml from environment variables"
 fi
 
+# ---- First-boot tool provisioning (persistent /data) ----
+# /data is the only persistent mount: everything outside it is ephemeral.
+# Chain: x-cmd -> mise (via `x install --best`) -> nub (via mise's registry).
+# Installs are skipped when the tool is already present and failures are
+# non-fatal (warning only; retried on the next boot).
+mkdir -p "$HOME"
+
+if [ ! -x "$HOME/.x-cmd.root/bin/x-cmd" ]; then
+    echo "Provisioning x-cmd into $HOME/.x-cmd.root ..."
+    if curl -fsSL https://get.x-cmd.com | bash; then
+        echo "x-cmd installed"
+    else
+        echo "WARNING: x-cmd install failed (no network?); will retry next boot" >&2
+    fi
+fi
+export PATH="$HOME/.x-cmd.root/bin:$PATH"
+# Load x-cmd into this shell so the `x` command is usable non-interactively.
+if [ -r "$HOME/.x-cmd.root/X" ]; then
+    . "$HOME/.x-cmd.root/X"
+fi
+
+if ! command -v mise >/dev/null 2>&1 && [ ! -x "$HOME/.local/bin/mise" ]; then
+    echo "Provisioning mise via x-cmd ..."
+    if x install --best mise; then
+        echo "mise installed"
+    else
+        echo "WARNING: x install mise failed; falling back to mise.run" >&2
+        if curl -fsSL https://mise.run | sh; then
+            echo "mise installed (fallback)"
+        else
+            echo "WARNING: mise install failed (no network?); will retry next boot" >&2
+        fi
+    fi
+fi
+export PATH="$HOME/.local/bin:$PATH"
+
+if [ ! -x "$SPACEBOT_DIR/tools/bin/nub" ]; then
+    echo "Provisioning nub via mise into $SPACEBOT_DIR/tools/bin ..."
+    if mise use -g nub@latest \
+        && nub_dir="$(dirname "$(mise which nub)")" \
+        && ln -sf "$nub_dir"/nub* "$SPACEBOT_DIR/tools/bin/"; then
+        echo "nub installed"
+    else
+        echo "WARNING: nub install failed (no network?); will retry next boot" >&2
+    fi
+fi
+export PATH="$SPACEBOT_DIR/tools/bin:$PATH"
+
 exec "$@"
