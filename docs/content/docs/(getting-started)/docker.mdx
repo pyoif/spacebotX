@@ -179,7 +179,7 @@ The image ships no build-time tool layer. On first boot the entrypoint provision
 2. **mise** (tool version manager) → installed through x-cmd (`x install --best mise`, falling back to mise.run).
 3. **nub** (`nubx` runner for stdio MCP servers) → installed through mise (`mise use -g nub@latest`), then symlinked into `/data/tools/bin`, which is on PATH for the main process and sandboxed workers.
 
-`HOME` is set to `/data/home`, so tool configs and caches (mise's global config, nub's node cache) persist with the volume. Installs are skipped when the binaries already exist; a failed install (e.g. no network at boot) logs a warning and is retried on the next boot. First boot therefore needs network access and takes longer than subsequent boots.
+`HOME` is set to `/data/home`, so tool configs and caches (mise's global config, nub's node cache) persist with the volume. On every boot, already-installed tools are upgraded in place: `x upgrade`, `mise self-update`, and `mise use -g nub@latest` (which resolves the newest nub through mise and refreshes the symlinks). A failed install or upgrade logs a warning and does not block startup — it is retried on the next boot. This means every boot makes a network check, so the first boot (which installs everything) takes the longest.
 
 ## Updates
 

@@ -99,14 +99,24 @@ EOF
     echo "Generated config.toml from environment variables"
 fi
 
-# ---- First-boot tool provisioning (persistent /data) ----
+# ---- Tool provisioning + upgrades (persistent /data) ----
 # /data is the only persistent mount: everything outside it is ephemeral.
 # Chain: x-cmd -> mise (via `x install --best`) -> nub (via mise's registry).
-# Installs are skipped when the tool is already present and failures are
-# non-fatal (warning only; retried on the next boot).
+# Already-installed tools are upgraded on every boot; install/upgrade failures
+# are non-fatal (warning only) so the container always starts.
 mkdir -p "$HOME"
 
-if [ ! -x "$HOME/.x-cmd.root/bin/x-cmd" ]; then
+if [ -x "$HOME/.x-cmd.root/bin/x-cmd" ]; then
+    echo "Upgrading x-cmd ..."
+    if [ -r "$HOME/.x-cmd.root/X" ]; then
+        . "$HOME/.x-cmd.root/X"
+    fi
+    if x upgrade; then
+        echo "x-cmd upgraded"
+    else
+        echo "WARNING: x-cmd upgrade failed; continuing" >&2
+    fi
+else
     echo "Provisioning x-cmd into $HOME/.x-cmd.root ..."
     if curl -fsSL https://get.x-cmd.com | bash; then
         echo "x-cmd installed"
@@ -120,7 +130,14 @@ if [ -r "$HOME/.x-cmd.root/X" ]; then
     . "$HOME/.x-cmd.root/X"
 fi
 
-if ! command -v mise >/dev/null 2>&1 && [ ! -x "$HOME/.local/bin/mise" ]; then
+if command -v mise >/dev/null 2>&1 || [ -x "$HOME/.local/bin/mise" ]; then
+    echo "Upgrading mise ..."
+    if mise self-update; then
+        echo "mise upgraded"
+    else
+        echo "WARNING: mise self-update failed; continuing" >&2
+    fi
+else
     echo "Provisioning mise via x-cmd ..."
     if x install --best mise; then
         echo "mise installed"
@@ -135,15 +152,17 @@ if ! command -v mise >/dev/null 2>&1 && [ ! -x "$HOME/.local/bin/mise" ]; then
 fi
 export PATH="$HOME/.local/bin:$PATH"
 
-if [ ! -x "$SPACEBOT_DIR/tools/bin/nub" ]; then
+if [ -x "$SPACEBOT_DIR/tools/bin/nub" ]; then
+    echo "Upgrading nub via mise ..."
+else
     echo "Provisioning nub via mise into $SPACEBOT_DIR/tools/bin ..."
-    if mise use -g nub@latest \
-        && nub_dir="$(dirname "$(mise which nub)")" \
-        && ln -sf "$nub_dir"/nub* "$SPACEBOT_DIR/tools/bin/"; then
-        echo "nub installed"
-    else
-        echo "WARNING: nub install failed (no network?); will retry next boot" >&2
-    fi
+fi
+if mise use -g nub@latest \
+    && nub_dir="$(dirname "$(mise which nub)")" \
+    && ln -sf "$nub_dir"/nub* "$SPACEBOT_DIR/tools/bin/"; then
+    echo "nub ready"
+else
+    echo "WARNING: nub install/upgrade failed (no network?); will retry next boot" >&2
 fi
 export PATH="$SPACEBOT_DIR/tools/bin:$PATH"
 

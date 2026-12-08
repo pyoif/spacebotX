@@ -101,8 +101,8 @@ Exact block to insert (POSIX sh; `set -e` is active — installs are inside `if`
 # ---- First-boot tool provisioning (persistent /data) ----
 # /data is the only persistent mount: everything outside it is ephemeral.
 # Chain: x-cmd -> mise (via `x install --best`) -> nub (via mise's registry).
-# Installs are skipped when the tool is already present and failures are
-# non-fatal (warning only; retried on the next boot).
+# Already-installed tools are upgraded on every boot; install/upgrade failures
+# are non-fatal (warning only) so the container always starts.
 mkdir -p "$HOME"
 
 if [ ! -x "$HOME/.x-cmd.root/bin/x-cmd" ]; then
@@ -148,6 +148,8 @@ export PATH="$SPACEBOT_DIR/tools/bin:$PATH"
 
 exec "$@"
 ```
+
+> **Later revision (2026-12-08):** the implemented block upgrades tools that are already installed on every boot (`x upgrade`, `mise self-update`, `mise use -g nub@latest`); see the final `docker-entrypoint.sh` in the tree. The block above is the original first-boot-only version.
 
 - [ ] **Step 2: Syntax-check**
 
@@ -295,7 +297,7 @@ The image ships no build-time tool layer. On first boot the entrypoint provision
 2. **mise** (tool version manager) → installed **through x-cmd** (`x install --best mise`, the documented non-interactive form; falls back to mise.run), landing on x-cmd's PATH or `$HOME/.local/bin`.
 3. **nub** (`nubx` runner for stdio MCP servers) → installed **through mise** (`mise use -g nub@latest`), then symlinked into `/data/tools/bin`, which is on PATH for the main process and sandboxed workers.
 
-`HOME` is set to `/data/home`, so tool configs and caches (mise's global config, nub's node cache) persist with the volume. Installs are skipped when the binaries already exist; a failed install (e.g. no network at boot) logs a warning and is retried on the next boot. First boot therefore needs network access and takes longer than subsequent boots.
+On every boot, already-installed tools are upgraded in place: `x upgrade`, `mise self-update`, and `mise use -g nub@latest` (which resolves the newest nub through mise and refreshes the symlinks). A failed install or upgrade logs a warning and does not block startup — it is retried on the next boot. This means every boot makes a network check, so the first boot (which installs everything) takes the longest.
 ```
 
 - [ ] **Step 2: Check the content docs mirror**
