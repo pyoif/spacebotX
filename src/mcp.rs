@@ -610,10 +610,10 @@ impl McpConnection {
                 child_command.env_clear();
                 // Keep PATH so stdio servers launched via shims/shebangs
                 // (for example `npx` -> `/usr/bin/env node`) can still
-                // resolve their runtime without inheriting unrelated secrets.
-                if let Ok(path) = std::env::var("PATH") {
-                    child_command.env("PATH", path);
-                }
+                // resolve their runtime without inheriting unrelated secrets,
+                // and prepend the persistent tools bin dir so first-boot
+                // provisioned binaries (nub's `nubx`) resolve as well.
+                child_command.env("PATH", mcp_child_path(std::env::var_os("PATH").as_deref()));
                 child_command.args(&resolved_args);
                 child_command.envs(&resolved_env);
 
@@ -1101,6 +1101,31 @@ fn service_error_to_anyhow(error: ServiceError) -> anyhow::Error {
     anyhow!(error.to_string())
 }
 
+/// PATH handed to stdio MCP server children: the instance's persistent tools
+/// bin dir first (`{instance_root}/tools/bin` — `/data/tools/bin` on hosted
+/// docker, `~/.spacebot/tools/bin` locally), then `existing` (the main
+/// process PATH).
+///
+/// The entrypoint provisions durable binaries (nub's `nubx`, via mise) into
+/// the tools bin at first boot. Sandboxed worker commands get that dir
+/// prepended by the sandbox, but MCP children spawn outside the sandbox
+/// (waiter-registry exclusion in `connect_session`), so their PATH must
+/// include it here. Mirrors the sandbox's PATH construction.
+fn mcp_child_path(existing: Option<&std::ffi::OsStr>) -> String {
+    let tools_bin = crate::config::Config::default_instance_dir().join("tools/bin");
+    match existing {
+        Some(current) => {
+            let mut paths = std::env::split_paths(current).collect::<Vec<_>>();
+            paths.insert(0, tools_bin);
+            std::env::join_paths(paths)
+                .unwrap_or_else(|_| current.to_os_string())
+                .to_string_lossy()
+                .into_owned()
+        }
+        None => tools_bin.to_string_lossy().into_owned(),
+    }
+}
+
 fn interpolate_env_placeholders(value: &str) -> String {
     let mut output = String::with_capacity(value.len());
     let mut cursor = 0;
@@ -1198,6 +1223,33 @@ mod tests {
         assert_eq!(interpolate_env_placeholders("no-vars-here"), "no-vars-here");
         assert_eq!(interpolate_env_placeholders("${"), "${");
         assert_eq!(interpolate_env_placeholders("${}"), "${}");
+    }
+
+    #[test]
+    fn mcp_child_path_prepends_instance_tools_bin() {
+        let existing = std::env::join_paths([
+            std::path::PathBuf::from("/usr/bin"),
+            std::path::PathBuf::from("/bin"),
+        ])
+        .unwrap();
+        let joined = mcp_child_path(Some(existing.as_os_str()));
+        let mut parts = std::env::split_paths(&joined);
+        let first = parts.next().expect("tools bin entry");
+        let parent = first.parent().expect("parent");
+        assert_eq!(first.file_name().expect("file name"), "bin");
+        assert_eq!(parent.file_name().expect("parent name"), "tools");
+        assert!(
+            parts.any(|part| part == std::path::PathBuf::from("/usr/bin")),
+            "original PATH entries must be preserved after the prepend"
+        );
+    }
+
+    #[test]
+    fn mcp_child_path_without_main_path_is_tools_bin_only() {
+        let joined = mcp_child_path(None);
+        let parts: Vec<_> = std::env::split_paths(&joined).collect();
+        assert_eq!(parts.len(), 1);
+        assert_eq!(parts[0].file_name().expect("file name"), "bin");
     }
 
     #[test]
