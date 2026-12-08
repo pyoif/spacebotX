@@ -1860,6 +1860,7 @@ impl SpacebotModel {
         let http_client = self.llm_manager.http_client().clone();
         let auth_header = format!("Bearer {api_key}");
         let extra_headers = provider_config.extra_headers.clone();
+        let opencode_headers = opencode_extra_headers(&chat_completions_url, &self.cache_session());
         let is_kimi_endpoint = chat_completions_url.contains("kimi.com")
             || chat_completions_url.contains("moonshot.ai");
 
@@ -1880,6 +1881,12 @@ impl SpacebotModel {
 
                 for (key, value) in &extra_headers {
                     request_builder = request_builder.header(key, value);
+                }
+
+                if let Some(headers) = &opencode_headers {
+                    for (name, value) in headers {
+                        request_builder = request_builder.header(*name, value);
+                    }
                 }
 
                 request_builder.json(request_body)
@@ -5017,6 +5024,32 @@ fn provider_display_name(provider_id: &str) -> String {
     }
 }
 
+/// Headers OpenCode Go requires on every inference request.
+///
+/// OpenCode Go rejects requests without `x-opencode-session`. The value must be
+/// opaque, stable for the life of one conversation, and distinct across
+/// conversations; `SpacebotModel::cache_session` is exactly that id (channel
+/// id for a channel turn, branch/worker uuid elsewhere). One-shot models with
+/// no process identity get a fresh opaque id instead of an empty header.
+/// A UA is set explicitly because the shared reqwest client sends none by default.
+fn opencode_extra_headers(endpoint: &str, session_id: &str) -> Option<[(&'static str, String); 2]> {
+    if !endpoint.contains("opencode.ai") {
+        return None;
+    }
+    let session = if session_id.is_empty() {
+        format!("spacebot-{}", uuid::Uuid::new_v4())
+    } else {
+        session_id.to_string()
+    };
+    Some([
+        ("x-opencode-session", session),
+        (
+            "user-agent",
+            concat!("spacebot/", env!("CARGO_PKG_VERSION")).to_string(),
+        ),
+    ])
+}
+
 fn remap_model_name_for_api(provider: &str, model_name: &str) -> String {
     if provider == "zai-coding-plan" {
         // Coding Plan endpoint expects plain model ids (e.g. "glm-5").
@@ -5034,6 +5067,42 @@ mod tests {
     use super::*;
     use rig::message::Message;
     use std::collections::BTreeMap;
+
+    #[test]
+    fn opencode_headers_carry_session_and_user_agent() {
+        let headers = opencode_extra_headers(
+            "https://opencode.ai/zen/go/v1/chat/completions",
+            "channel-42",
+        )
+        .expect("headers");
+        assert_eq!(headers[0].0, "x-opencode-session");
+        assert_eq!(headers[0].1.as_str(), "channel-42");
+        assert_eq!(headers[1].0, "user-agent");
+        assert_eq!(
+            headers[1].1.as_str(),
+            concat!("spacebot/", env!("CARGO_PKG_VERSION"))
+        );
+    }
+
+    #[test]
+    fn opencode_headers_cover_zen_and_skip_other_providers() {
+        assert!(
+            opencode_extra_headers("https://opencode.ai/zen/v1/chat/completions", "branch-1")
+                .is_some()
+        );
+        assert!(
+            opencode_extra_headers("https://api.anthropic.com/v1/chat/completions", "channel-1")
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn opencode_headers_never_send_empty_session() {
+        let headers = opencode_extra_headers("https://opencode.ai/zen/go/v1/chat/completions", "")
+            .expect("headers");
+        assert!(headers[0].1.starts_with("spacebot-"));
+        assert!(headers[0].1.len() > "spacebot-".len());
+    }
 
     #[test]
     fn reverse_map_restores_original_tool_names() {
